@@ -97,6 +97,11 @@
           my_rank = 0
         end subroutine MPI_COMM_RANK
 
+        subroutine MPI_ABORT(comm,errorcode,ierr)
+          integer :: comm,errorcode,ierr
+          error stop 1
+        end subroutine MPI_ABORT
+
         !mpi timing
         double precision function MPI_WTIME()
           MPI_WTIME = 0.0

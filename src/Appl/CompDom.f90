@@ -1159,7 +1159,10 @@
         integer, dimension(npz) :: nozeronmz
         integer, dimension(npy) :: nozeronmy
         integer :: i0, nozero,iflag,jadd,kadd
-        double precision :: upper,hnew1,hnew2
+        double precision :: upper,hnew1,hnew2,rip
+        integer :: myrank
+        logical, dimension(0:npz-1) :: zassigned
+        logical, dimension(0:npy-1) :: yassigned
 
         if(npy.gt.1) then
           jadd = 1
@@ -1221,11 +1224,17 @@
 !        print*, "temp: ",temp
 
         lctabnmz = 0
+        zassigned = .false.
 
+        !empty density (beam lost) zeroes interval0; skip to the backfill.
+        !range-check before int(): a tiny or cancelling total can overflow it.
+        if(abs(interval0).gt.tiny(interval0)) then
         do i = 1, Ndiv*inzglb
           sumint = sumint + rhoznew(i)
-          ip = int(sumint/interval0)
-          if(ip.ne.npz) then
+          rip = sumint/interval0
+          if((rip.ge.0.0d0).and.(rip.lt.dble(npz))) then
+            ip = int(rip)
+            zassigned(ip) = .true.
             if(i.le.Ndiv) then
               lctabrgz(2,ip) = zmin + (i-1)*hnew1 + 0.5*hnew1
             else if((i.gt.Ndiv).and.(i.le.Ndiv*inzglb-Ndiv)) then
@@ -1235,6 +1244,16 @@
                                (i+Ndiv-Ndiv*inzglb)*hz/dble(Ndiv)
             endif
           endif
+        enddo
+        endif
+
+        !unreached slices would keep stale breakpoints; collapse them to zero
+        !width (the zero-count fixup below gives each one cell).
+        upper = zmin
+        do i = 0, npz-2
+          if(.not.zassigned(i)) lctabrgz(2,i) = upper
+          if(lctabrgz(2,i).lt.upper) lctabrgz(2,i) = upper
+          upper = lctabrgz(2,i)
         enddo
         lctabrgz(2,npz-1) = zmin + (inzglb-1)*hz
         lctabrgz(1,0) = zmin
@@ -1368,10 +1387,16 @@
 !        temp = sum(recvrhoy)
 
         lctabnmy = 0
+        yassigned = .false.
+
+        !same guards as z above.
+        if(abs(interval0).gt.tiny(interval0)) then
         do i = 1, Ndiv*inyglb
           sumint = sumint + rhoynew(i)
-          ip = int(sumint/interval0)
-          if(ip.ne.npy) then
+          rip = sumint/interval0
+          if((rip.ge.0.0d0).and.(rip.lt.dble(npy))) then
+            ip = int(rip)
+            yassigned(ip) = .true.
             if(i.le.Ndiv) then
               lctabrgy(2,ip) = ymin + (i-1)*hnew1 + 0.5*hnew1
             else if((i.gt.Ndiv).and.(i.le.Ndiv*inyglb-Ndiv)) then
@@ -1381,6 +1406,14 @@
                                (i+Ndiv-Ndiv*inyglb)*hy/dble(Ndiv)
             endif
           endif
+        enddo
+        endif
+
+        upper = ymin
+        do i = 0, npy-2
+          if(.not.yassigned(i)) lctabrgy(2,i) = upper
+          if(lctabrgy(2,i).lt.upper) lctabrgy(2,i) = upper
+          upper = lctabrgy(2,i)
         enddo
         lctabrgy(2,npy-1) = ymin + (inyglb-1)*hy
         lctabrgy(1,0) = ymin
@@ -1489,14 +1522,16 @@
           lctabrgy(2,0) = ymin + (inny-1)*hy
         endif
 
+        call MPI_COMM_RANK(MPI_COMM_WORLD,myrank,ierr)
         if(minval(lctabnmz).lt.0 .or. maxval(lctabnmz).gt.inzglb) then
-          print*,"wrong in the z number of grid in load balance!",&
+          print*,"rank",myrank,": wrong in the z number of grid in load balance!",&
           minval(lctabnmz),maxval(lctabnmz)
+          call MPI_ABORT(MPI_COMM_WORLD,1,ierr)
         else if(minval(lctabnmy).lt.0 .or. maxval(lctabnmy).gt.inyglb) &
         then
-          print*,"wrong in the y number of grid in load balance!",&
+          print*,"rank",myrank,": wrong in the y number of grid in load balance!",&
           minval(lctabnmy),maxval(lctabnmy)
-        else
+          call MPI_ABORT(MPI_COMM_WORLD,1,ierr)
         endif
 
         end subroutine balance_CompDom
